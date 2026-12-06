@@ -1,0 +1,45 @@
+{
+ "run_id": "20261121-003707",
+ "commit": "97694d3+sujo",
+ "smac": "2.4.1",
+ "configspace": "1.2.2",
+ "lentidao": 1.199,
+ "metodo": "grasp",
+ "incumbente": {
+  "alpha": 0.8962938713736,
+  "tentativas_por_viz": 32
+ },
+ "padrao": {
+  "alpha": 0.3,
+  "tentativas_por_viz": 12
+ },
+ "n_tentativas": 150,
+ "orcamento_s": 20.0,
+ "treino": [
+  3082,
+  4639,
+  8851,
+  9013,
+  19975,
+  23998,
+  24735,
+  24891,
+  27450,
+  27810,
+  27926,
+  31411,
+  35484,
+  39173,
+  41175,
+  44124,
+  44656,
+  44785,
+  49800,
+  55209
+ ],
+ "pares_incumbente": 64,
+ "pares_comuns": 3,
+ "custo_medio_incumbente_comuns": 0.7317829457364341,
+ "custo_medio_padrao_comuns": 0.7627906976744185,
+ "fim": "2026-11-21T01:28:59"
+}

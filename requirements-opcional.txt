@@ -1,0 +1,9 @@
+# Só para refazer a calibração das meta-heurísticas
+# (python -m wildfire.experiments.calibra_smac)
+smac==2.4.1
+ConfigSpace==1.2.2
+
+# Só para converter as fases de Markdown para PDF/DOCX (TrabalhoPL/md_para_*.py)
+reportlab==4.2.5
+python-docx==1.1.2
+pillow==10.4.0

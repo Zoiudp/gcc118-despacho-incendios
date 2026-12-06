@@ -1,0 +1,11 @@
+# Nenhuma conversão de fim de linha: o clone recebe os mesmos bytes que
+# geraram os resultados, em Windows, Linux ou macOS. Sem isto, um Windows com
+# core.autocrlf=true troca LF por CRLF e um diff de numeros.tex acusa
+# diferença onde não há nenhuma.
+* -text
+
+*.png  binary
+*.pdf  binary
+*.docx binary
+*.npz  binary
+*.zip  binary

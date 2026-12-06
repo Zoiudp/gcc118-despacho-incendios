@@ -1,0 +1,725 @@
+\documentclass[12pt]{article}
+% Formato SBC. O arquivo sbc-template.sty vem do modelo oficial da SBC
+% ("SBC Conferences Template" no Overleaf). Sem ele, compila com margens
+% equivalentes, para conferência local.
+\IfFileExists{sbc-template.sty}{\usepackage{sbc-template}}{%
+  \usepackage[a4paper,top=3.5cm,bottom=2.5cm,left=3cm,right=3cm]{geometry}%
+  \newcommand{\address}[1]{\date{#1}}\newcommand{\inst}[1]{$^{#1}$}%
+  \newenvironment{resumo}{\begin{quote}\small\textbf{Resumo.}}{\end{quote}}}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[brazil]{babel}
+\usepackage{times}
+\usepackage{graphicx,amsmath,amssymb,booktabs,url}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\usepackage[font=small]{caption}
+
+\input{numeros}
+
+\floatname{algorithm}{Algoritmo}
+\renewcommand{\algorithmicrequire}{\textbf{Entrada:}}
+\renewcommand{\algorithmicensure}{\textbf{Saída:}}
+\renewcommand{\algorithmicwhile}{\textbf{enquanto}}
+\renewcommand{\algorithmicdo}{\textbf{faça}}
+\renewcommand{\algorithmicif}{\textbf{se}}
+\renewcommand{\algorithmicthen}{\textbf{então}}
+\renewcommand{\algorithmicelse}{\textbf{senão}}
+\renewcommand{\algorithmicfor}{\textbf{para}}
+\renewcommand{\algorithmicreturn}{\textbf{devolva}}
+\newcommand{\EA}{[EA]}
+
+\title{Despacho de guarnições no ataque estendido a incêndios florestais:\\
+modelo exato, heurísticas e incerteza}
+
+\author{Rodrigo Marques Duarte\inst{1}}
+
+\address{Programa de Pós-Graduação, Universidade Federal de Lavras (UFLA)\\
+GCC118 -- Programação Matemática -- Trabalho Prático, relatório final
+(Fases 0 a 4)}
+
+\begin{document}
+\maketitle
+
+\begin{resumo}
+Detectado um incêndio florestal, a central decide quais guarnições sair, por
+quais estradas e em quais pontos atacar o fogo, sabendo que cada guarnição pode
+atacar vários pontos em sequência. Modelamos o problema sobre dados públicos de
+Minas Gerais, seguindo o modelo de ataque estendido de Alvelos, Marto e Mendes.
+O modelo exato só fecha num recorte de 16 posições de ataque, enquanto uma
+instância real tem de \nCandMin{} a \nCandMax. Comparamos uma construtiva por
+arrependimento, uma busca local por vizinhanças variáveis e um GRASP. No recorte,
+o GRASP com 3~s atinge o ótimo provado nas 8 instâncias. Com todas as
+candidatas, nenhum par de métodos se distingue em 16 instâncias. Na fase final,
+corrigimos cinco diferenças entre o modelo exato e o avaliador de planos, e o
+plano ótimo do \textit{solver} passou a ser aceito nas 8 instâncias. Sob
+incerteza no vento e no atraso das guarnições, o plano feito para o cenário
+previsto deixa de ser executável com pequenas variações, e refazê-lo rende mais
+do que escolhê-lo entre cenários amostrados. O recorte das instâncias trunca o
+incêndio, e essa é a principal limitação dos números.
+\end{resumo}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introdução}
+
+O ataque inicial a um incêndio florestal manda cada guarnição a um único ponto.
+No ataque estendido, a mesma guarnição ataca vários pontos em sequência, e a
+rota passa a fazer parte da decisão. Alvelos, Marto e Mendes formularam esse
+problema como programa linear inteiro misto \cite{alvelos2026ea}, que citamos
+como \EA{}, generalizando o modelo de ataque inicial dos mesmos autores
+\cite{alvelos2025}.
+
+Este trabalho aplica o modelo de \EA{} a instâncias construídas com dados
+públicos de Minas Gerais e segue o fluxo do enunciado. Cada fase entregue vira
+uma seção: a proposta e os dados (Fases~0 e~1) estão na
+Seção~\ref{sec:problema}, o modelo exato (Fase~2) na Seção~\ref{sec:exato}, as
+heurísticas (Fase~3) nas Seções~\ref{sec:heur} e~\ref{sec:exp}, e a validação
+exata e a incerteza (Fase~4) nas Seções~\ref{sec:fiel} e~\ref{sec:incerteza}. A
+Seção~\ref{sec:problema} apresenta o problema e as instâncias. A
+Seção~\ref{sec:exato} traz a formulação, sua tratabilidade e a validação do
+exato feita na Fase~4. A Seção~\ref{sec:heur} descreve as três heurísticas e a
+calibração. A Seção~\ref{sec:exp} compara os métodos, e a
+Seção~\ref{sec:incerteza} trata da incerteza. A Seção~\ref{sec:conc} conclui e
+lista as limitações.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{O problema e as instâncias}\label{sec:problema}
+
+\subsection{Duas redes}
+O problema vive sobre duas redes. Na rede do fogo $G^f=(N^f,A^f)$, os nós são
+células hexagonais da paisagem, com 10,43~km² cada, e o arco $(i,j)$ tem o tempo
+$\tau_{ij}$ que a frente leva para ir de $i$ a $j$. Na rede de recursos $G^r$,
+os nós são pontos da malha viária, amostrada a cada 1.000~m. As guarnições andam
+por $G^r$ a 80~km/h na estrada e a 15~km/h fora dela. Uma \emph{posição de
+ataque} é um nó $p$ de $G^r$. Ela \emph{cobre} as células $F_p \subseteq N^f$
+cujo centro está a menos de $a^r = 1.735$~m. As duas redes só se tocam por essa
+cobertura e pelo raio de segurança $s^r = 500$~m.
+
+\subsection{Fogo, ataque e objetivo}
+O tempo $\tau_{ij}$ vem do modelo de Rothermel \cite{rothermel1972}, com
+combustíveis do catálogo de Anderson \cite{anderson1982}, vento e declividade.
+A chegada do fogo a cada célula é o caminho mínimo a partir do foco
+\cite{finney2002}. Um ataque na posição $p$ atrasa em $t^{fr} = 180$~min a
+transmissão pelos arcos que saem das células de $F_p$. No modelo, o ataque não
+apaga o fogo: ele só atrasa a propagação. A célula queima se o fogo a alcança
+até o horizonte $T = 360$~min.
+
+A frota tem duas guarnições de ataque direto e uma de ataque indireto, cada uma
+num posto do Corpo de Bombeiros Militar de Minas Gerais e com até $g^r = 3$
+ataques. A guarnição sai do posto depois do preparo $n_u$ (30~min no direto,
+5~min no indireto) e trabalha $d_u = 15$~min em cada posição. O ataque direto
+tem de chegar antes do fogo e ficar até o fogo chegar às células cobertas, mais
+$d_u$. O indireto tem de concluir e sair antes do fogo. Nenhum trecho da rota
+pode passar por nó que o fogo já tornou inseguro.
+
+O objetivo principal é o \emph{peso queimado} $Z_1 = \sum_i w_i y_i$, em que
+$y_i$ indica se a célula $i$ queima e $w_i$ vale 50 em célula urbana ou de
+território protegido e 1 nas demais. Como em \EA{}, os empates em $Z_1$ se
+desfazem pelo custo das guarnições acionadas e, depois, pela duração das rotas.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figs/redes_mecanismo.png}
+\caption{Uma instância (foco 55553). Hexágonos: rede do fogo; linhas laranja:
+propagação com o plano; linhas amarelas: caminhos que o fogo deixa de usar por
+causa dos ataques; círculos: cobertura de cada ataque; linhas azuis e verde:
+rotas das guarnições pela malha viária. O plano mostrado é o da busca em feixe,
+um método do artigo do mestrado que fica fora desta comparação.}
+\label{fig:redes}
+\end{figure}
+
+\subsection{Dados e instâncias}
+As camadas vêm de fontes públicas: malha viária, mancha urbana e massas d'água
+da BC250 do IBGE \cite{ibge_bc250}, relevo, vegetação de Minas Gerais e postos
+do CBMMG. O vento das campanhas é sintético e uniforme, de 12~m/s soprando de
+leste, e a taxa de propagação é dobrada. Escolhemos esse cenário severo porque,
+com o vento típico da região, o fogo mal se propaga e não há decisão a tomar.
+
+Cada instância é um recorte de $\pm0{,}15^\circ$ (cerca de 1.060~km²) em torno
+de um foco sorteado com semente fixa, com os 8 postos mais próximos. A
+Tabela~\ref{tab:inst} descreve as 16 instâncias. As 8 primeiras, as mesmas da
+Fase~2, formam o regime~A, em que o exato fecha. As 16 formam o regime~B, com
+todas as candidatas. Uma posição é \emph{candidata} se cobre ao menos uma célula
+que o fogo alcança no horizonte. Em \nInstProt{} das 16 instâncias, células
+protegidas queimam sem despacho, e por isso $Z_1$ sem despacho vai de 24 a 2.001.
+
+\begin{table}[t]
+\centering\small
+\caption{As 16 instâncias, no cenário nominal. $|N^f|$: células do recorte;
+$|N^r|$: nós da malha viária; $|C|$: posições candidatas; ``queimam'': células
+que o fogo alcança em 360~min sem despacho, e quantas delas são protegidas;
+porte do MIP: variáveis e restrições do modelo fiel (Seção~\ref{sec:fiel})
+sobre 16 posições, só no regime~A.}
+\label{tab:inst}
+\begin{tabular}{rrcrrrrrrr}
+\toprule
+& foco & regime & $|N^f|$ & $|N^r|$ & $|C|$ & queimam & protegidas & $Z_1$ sem desp. & MIP \\
+\midrule
+\input{tab_instancias}
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{O modelo exato}\label{sec:exato}
+
+\subsection{Formulação}
+Seguimos \EA{} com três divergências declaradas. A rota entre duas posições é o
+caminho mínimo na malha, e não uma decisão. O atraso é finito, de 180~min, como
+em \EA{}. O raio de ataque é derivado da grade (metade da distância entre
+centros), porque com os 1.000~m de \EA{} de 66\% a 71\% das posições não cobriam
+célula alguma.
+
+Sejam $b_i$ a chegada do fogo à célula $i$ sem despacho e $L = T + \max_u d_u$.
+O modelo usa só as células com $b_i \le L$. Acima de $L$ nenhuma resposta muda:
+a célula não queima, e uma guarnição direta que esperasse por ela não faria
+outro ataque. A variável $t_i \in [b_i, L]$ é a chegada do fogo truncada em $L$,
+e $\hat t_i$ vale $t_i$ se $b_i \le L$ e $L$ caso contrário. As variáveis
+binárias são: $y_i$ (célula queima), $x_{up}$ (guarnição $u$ ataca $p$),
+$o_{upq}$ ($p$ antes de $q$ na rota de $u$), $s_{ij}$ (o fogo chega a $j$ por
+$i$) e $s^L_j$ (chega depois de $L$). As contínuas $a_{up}$ e $e_{up}$ são a
+chegada e a partida de $u$ em $p$. Seja $\pi_{up} = \sum_q o_{uqp}$ o número de
+ataques antes de $p$. Com $c_{pq}$ o tempo de $p$ a $q$, $c^0_{up}$ o tempo do
+posto de $u$ a $p$ e $D_i = t^{fr}\sum_{(u,p):\, i\in F_p} x_{up}$ o atraso na
+célula $i$:
+\begin{align}
+\min\ & \textstyle\sum_{i:\, b_i\le T} w_i\, y_i \label{m:obj}\\
+& t_j \le t_i + \tau_{ij} + D_i, \quad
+  t_j \ge t_i + \tau_{ij} + D_i - M_{ij}(1-s_{ij}) && \forall (i,j)\in A^f \label{m:fogo}\\
+& t_j \ge L - (L-b_j)(1-s^L_j), \quad \textstyle\sum_i s_{ij} + s^L_j = 1
+  && \forall j \text{ não foco} \label{m:pred}\\
+& t_i \ge b_i + (T+\varepsilon-b_i)(1-y_i) && \forall i:\, b_i\le T \label{m:queima}\\
+& \textstyle\sum_p x_{up} \le g^r, \quad a_{up} \le T + M(1-x_{up}) && \forall u,p \label{m:teto}\\
+& a_{up} \ge n_u + c^0_{up} - M\pi_{up} - M(1-x_{up}), \quad
+  e_{up} \ge a_{up} + d_u - M(1-x_{up}) && \forall u,p \label{m:tempo}\\
+& a_{up} \le \hat t_i + T(1-x_{up}), \quad
+  e_{up} \ge \hat t_i + d_u - T(1-x_{up}) && \forall u\in D,\ p,\ i\in F_p \label{m:dir}\\
+& a_{up} + d_u \le \hat t_i + T(1-x_{up}), \quad
+  e_{up} \le \hat t_i + T(1-x_{up}) && \forall u\in I,\ p,\ i\in F_p \label{m:ind}\\
+& o_{upq} \le x_{up},\ o_{upq} \le x_{uq},\ o_{upq}+o_{uqp} \ge x_{up}+x_{uq}-1
+  && \forall u,\, p\ne q \label{m:ordem}\\
+& a_{uq} \ge e_{up} + c_{pq} - M(1-o_{upq}) && \forall u,\, p\ne q \label{m:enc}\\
+& e_{up} + \delta \le t_i + (g^r{+}1)M(1-o_{upq}) + M(\pi_{uq}-\pi_{up}-1)
+  && \forall u,\, p\ne q,\ (\delta,i)\in E_{pq} \label{m:seg}\\
+& n_u + \delta \le t_i + M\pi_{up} + M(1-x_{up})
+  && \forall u,p,\ (\delta,i)\in E^0_{up} \label{m:seg0}
+\end{align}
+A restrição~\eqref{m:fogo} é a (16) de \EA: a cota superior propaga o fogo com
+o atraso, e a inferior, ativada pelo predecessor escolhido em~\eqref{m:pred},
+faz $t_j$ igual ao caminho mínimo. A~\eqref{m:queima} marca a célula como
+queimada se o fogo chega até $T$. A~\eqref{m:teto} é o teto (10) de \EA, e
+a~\eqref{m:tempo} são o preparo e a duração, (12) e (19). As
+\eqref{m:dir}--\eqref{m:ind} são as janelas (20)--(23). As
+\eqref{m:ordem}--\eqref{m:enc} ordenam os ataques de cada guarnição. Como
+$d_u>0$, a ordem é transitiva, e $\pi_{uq}-\pi_{up}-1$ vale zero só quando $q$
+vem logo depois de $p$. Assim, a segurança~\eqref{m:seg}, que é a (17) de
+\EA{}, vale só no trecho que a guarnição de fato percorre. $E_{pq}$ lista os
+pares (tempo desde a partida, célula que torna o nó inseguro) do caminho de $p$
+a $q$, e $E^0_{up}$ faz o mesmo para o trecho do posto até $p$,
+em~\eqref{m:seg0}.
+
+\subsection{Tratabilidade e a adaptação}
+Na Fase~2, o modelo foi resolvido pelo SCIP \cite{scip} com um número
+crescente de posições, mantida a instância geográfica
+(Tabela~\ref{tab:escada}). Ele prova otimalidade nas 8 instâncias até 16
+posições e perde a prova em metade delas com 30. O porte cresce com o quadrado
+das posições, por causa das variáveis de ordem.
+
+Como uma instância real tem de \nCandMin{} a \nCandMax{} candidatas (mediana
+\nCandMed), adotamos a adaptação de \emph{restrição de escopo} prevista no
+enunciado. O exato recebe as 16 posições de maior ganho num ataque isolado e
+serve para certificar. As heurísticas resolvem o problema com todas as
+candidatas. A primeira regra de seleção ordenava as posições pela urgência do
+fogo. Em quatro instâncias medidas, ela não capturava nenhuma das posições com
+ganho, porque o fogo chega cedo justamente onde a guarnição não chega a tempo.
+O exato minimiza só $Z_1$, sem os critérios de desempate.
+
+\begin{table}[t]
+\centering\small
+\caption{Tratabilidade do modelo da Fase~2 (sem as correções da
+Seção~\ref{sec:fiel}), em 8 instâncias, com limite de 60~s. Mediana por
+instância. Fogo evitado: $(Z_1^{\text{vazio}}-Z_1)/Z_1^{\text{vazio}}$ do plano
+viável (o plano reparado onde o do \textit{solver} era rejeitado).}
+\label{tab:escada}
+\begin{tabular}{rrrrrcr}
+\toprule
+posições & variáveis & restrições & tempo [s] & gap [\%] & ótimo provado & fogo evitado [\%] \\
+\midrule
+\input{tab_escada}
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Validação exata}\label{sec:fiel}
+Até a Fase~3, o plano ótimo do \textit{solver} era rejeitado pelo avaliador de
+planos em 2 das 8 instâncias. Lendo o modelo e o avaliador lado a lado,
+achamos cinco diferenças:
+\begin{itemize}
+\item faltava a segurança no trecho do posto ao primeiro ataque;
+\item $t_j$ só tinha cota superior, e o \textit{solver} podia declarar o fogo
+  mais cedo para liberar a guarnição direta;
+\item a segurança valia entre todo par de ataques da rota, inclusive entre o
+  primeiro e o terceiro, num caminho que a guarnição não percorre;
+\item faltavam as células que o fogo alcança depois de $T$, das quais depende a
+  permanência do ataque direto;
+\item $t_i = T$ contava como não queimada.
+\end{itemize}
+A terceira é a única que aperta o modelo. Por isso, a afirmação da Fase~3 de
+que o exato era uma relaxação do problema não valia em rigor. A formulação
+acima corrige as cinco. A correção fica atrás de uma chave, desligada por
+padrão, para que as campanhas anteriores continuem reproduzíveis.
+
+Fizemos três verificações nas 8 instâncias do regime~A. Com a chave desligada,
+o modelo tem o mesmo porte e o mesmo $Z_1$ da Fase~3. Com ela ligada, o SCIP
+prova otimalidade em 8 de 8, em \nFielTempoMed~s na mediana (de \nFielTempoMin{}
+a \nFielTempoMax~s). O avaliador aceita os 8 planos, e o valor do modelo é igual
+ao $Z_1$ do avaliador em todos. Na verificação inversa, cravamos no modelo
+\nFixos{} planos que o avaliador aceita (os das heurísticas e os do exato
+antigo, reparados). Os \nFixosOk{} foram viáveis no modelo, com o mesmo $Z_1$.
+Nesses planos, o modelo e o avaliador definem o mesmo conjunto.
+
+O porte passou de \nLegVars{} para \nFielVars{} variáveis e de \nLegCons{} para
+\nFielCons{} restrições, na mediana. Só o foco 46412 mudou de valor: o 37 do
+modelo antigo vinha de um plano inseguro, e o ótimo é 38. O que a Fase~3
+chamava de limite é agora o ótimo do problema sobre as 16 posições.
+
+\textbf{Branch \& Bound e planos de corte.} Em \nRaiz{} das 8 instâncias, o SCIP
+fecha sem ramificar. Desligando os separadores de cortes, o número de nós
+aumenta em \nCortesMenosNos{} instâncias. No foco \nCortesFoco, ele passa de
+\nCortesNosCom{} para \nCortesNosSem{} nós, e o tempo, de \nCortesTCom{} para
+\nCortesTSem~s. Com 8 instâncias, a medida é descritiva.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{As heurísticas}\label{sec:heur}
+
+\subsection{Representação, decodificador e avaliador}
+As heurísticas trabalham com um objeto simples: para cada guarnição, a lista
+ordenada das posições que ela ataca. Um \emph{avaliador} único calcula, para
+qualquer lista, a propagação com os atrasos, os tempos de rota, as janelas e a
+segurança, e devolve $(Z_1, Z_3, Z_4)$. Ele também avalia os planos do exato.
+Um \emph{decodificador} transforma a lista num plano viável: avalia, retira de
+cada rota o ataque violador mais tardio e repete. Os operadores das heurísticas
+não precisam conhecer restrição alguma. Dois planos se comparam pela ordem
+lexicográfica $(Z_1, Z_3, Z_4)$. Uma avaliação custa uma propagação do fogo e
+os caminhos mínimos das pernas.
+
+\subsection{Construtiva por arrependimento}
+Uma gulosa comum insere o ataque que mais reduz $Z_1$ e pode gastar cedo uma
+guarnição que faria mais falta em outro lugar. A inserção por arrependimento
+\cite{potvin1993,ropke2006alns} insere primeiro a posição que mais perderia se
+esperasse (Algoritmo~\ref{alg:regret}). O arrependimento de $p$ é a diferença
+de $Z_1$ entre a segunda melhor e a melhor inserção de $p$. A posição só entra
+no fim de uma rota, e só se melhora o plano. A construtiva não tem parâmetro e
+para quando nenhuma inserção melhora o plano.
+
+\begin{algorithm}[t]
+\caption{Construtiva por arrependimento (com $\alpha$, a construção do GRASP)}
+\label{alg:regret}
+\small
+\begin{algorithmic}[1]
+\Require candidatas $C$, guarnições $U$; opcional: $\alpha \in [0,1]$
+\State $S \gets$ plano vazio
+\While{$C \ne \emptyset$}
+  \For{cada $p \in C$}
+    \State $I_p \gets$ decodificar $S$ com $p$ no fim de cada rota com menos de $g^r$ ataques
+    \State descartar as inserções que o decodificador desfez; ordenar $I_p$ por $(Z_1,Z_3,Z_4)$
+    \State \textbf{se} $I_p=\emptyset$ ou $I_p[1]$ não melhora $S$ \textbf{então} ignorar $p$
+    \State $r_p \gets Z_1(I_p[2]) - Z_1(I_p[1])$ \quad ($+\infty$ se $|I_p| = 1$)
+  \EndFor
+  \If{nenhuma $p$ restou} \textbf{pare} \EndIf
+  \If{sem $\alpha$} escolher $p^*$ de maior $r_p$, desempatando pelo menor $Z_1$
+  \Else\ sortear $p^*$ entre as $p$ com $r_p \ge r_{\max} - \alpha(r_{\max}-r_{\min})$
+  \EndIf
+  \State $S \gets$ decodificar $I_{p^*}[1]$; \ $C \gets C \setminus \{p^*\}$
+\EndWhile
+\State \Return $S$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Busca local por vizinhanças variáveis}
+A busca local parte do plano da construtiva e faz uma descida em vizinhanças
+variáveis, VND \cite{mladenovic1997,hansen2001}. As sete vizinhanças vão da
+mais barata à mais cara: mover um ataque dentro da rota, trocar ataques entre
+rotas, passar um ataque a outra rota, inverter um trecho da rota, trocar a
+posição por outra que cubra a mesma célula, retirar um ataque e inserir uma
+posição livre. As vizinhanças são grandes, e por isso cada uma é amostrada: a
+busca sorteia até $k$ vizinhos e aceita o primeiro que melhora
+(Algoritmo~\ref{alg:vnd}). O parâmetro é $k$, com 12 ou 200 sorteios. A busca
+para quando nenhuma das sete acha melhora em $k$ sorteios, com teto de 10~s que
+não foi atingido.
+
+\begin{algorithm}[t]
+\caption{Busca local VND com vizinhanças amostradas}
+\label{alg:vnd}
+\small
+\begin{algorithmic}[1]
+\Require plano $S$, vizinhanças $V_1,\dots,V_7$, sorteios $k$, prazo
+\State $\ell \gets 1$
+\While{$\ell \le 7$ e o prazo não acabou}
+  \State $\textit{melhorou} \gets$ falso
+  \For{$k$ vezes}
+    \State $S' \gets$ decodificar um vizinho sorteado de $S$ em $V_\ell$
+    \If{$S'$ é melhor que $S$} $S \gets S'$; $\textit{melhorou} \gets$ verdadeiro; \textbf{saia do laço} \EndIf
+  \EndFor
+  \State $\ell \gets 1$ \textbf{se} \textit{melhorou} \textbf{senão} $\ell+1$
+\EndWhile
+\State \Return $S$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{GRASP}
+O GRASP \cite{feo1989,feo1995grasp} repete, até o tempo acabar, uma construção
+aleatorizada seguida da busca local, e guarda o melhor plano
+(Algoritmo~\ref{alg:grasp}). A construção é o Algoritmo~\ref{alg:regret} com
+lista restrita: sorteia uma posição entre as que têm arrependimento a uma
+fração $\alpha$ do melhor. Os parâmetros são $\alpha$, $k$ e o orçamento de
+relógio, e o critério de parada é o relógio. O tempo do GRASP nas tabelas é,
+portanto, o orçamento recebido. O GRASP não parte do plano da construtiva.
+
+\begin{algorithm}[t]
+\caption{GRASP}
+\label{alg:grasp}
+\small
+\begin{algorithmic}[1]
+\Require orçamento $B$ [s], $\alpha$, $k$, semente
+\State $S^* \gets$ plano vazio
+\While{o tempo decorrido $< B$}
+  \State $S \gets$ Algoritmo~\ref{alg:regret} com $\alpha$
+  \State $S \gets$ Algoritmo~\ref{alg:vnd} a partir de $S$, com $k$ sorteios e prazo $B$
+  \State \textbf{se} $S$ é melhor que $S^*$ \textbf{então} $S^* \gets S$
+\EndWhile
+\State \Return $S^*$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Parâmetros e calibração}
+Os parâmetros do GRASP foram primeiro escolhidos à mão: $\alpha = 0{,}3$ e
+$k = 12$. Depois, calibramos os dois com o SMAC3 \cite{lindauer2022smac3}, que
+ajusta uma floresta aleatória ao desempenho das configurações já testadas e
+escolhe a próxima. O treino usou 20 instâncias sorteadas da mesma forma, sem
+nenhuma em comum com as de avaliação, em 150 execuções de 20~s. A configuração
+calibrada é $\alpha = 0{,}90$ e $k = 32$: construções quase aleatórias e mais
+sorteios na busca local.
+
+O teste comparou as duas versões em \nCalTodasN{} instâncias novas, com semente
+0 e 20~s. Essas instâncias incluem as \nCalInter{} desta avaliação. A calibrada
+evitou mais fogo em \nCalTodasMelhor{}, empatou em \nCalTodasIgual{} e evitou
+menos em \nCalTodasPior{}, com \nCalTodasMedia{} ponto percentual a mais em
+média (Wilcoxon pareado, $p = \nCalTodasP$, sem correção). Retiradas as 16, o
+resultado se mantém: \nCalSemMelhor{} a mais, \nCalSemIgual{} empates e
+\nCalSemPior{} a menos em \nCalSemN{} instâncias, com \nCalSemMedia{} ponto a
+mais em média ($p = \nCalSemP$).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Experimentos}\label{sec:exp}
+
+\subsection{Ambiente e protocolo}
+Todos os experimentos rodaram num notebook Dell G15 5515 com processador AMD
+Ryzen~7 5800H (8 núcleos, 16 \textit{threads}, 3,2~GHz), 16~GB de memória
+(2$\times$8~GB DDR4, 3.200~MHz) e Windows~11 Home 64 bits (\textit{build}
+26300). O código é Python~3.12.6, com NumPy~2.0.2 e SciPy~1.13.1. O exato usa o
+SCIP~10.0.2 pela interface PySCIPOpt~6.2.1, e a calibração, o SMAC3~2.4.1. Os
+relatórios das Fases~2 e~3 diziam SCIP~8, por erro: a única instalação nesta
+máquina, de 15/07/2026, traz o SCIP~10.0.2.
+
+A medida é o \emph{fogo evitado}, $(Z_1^{\text{vazio}}-Z_1)/Z_1^{\text{vazio}}$.
+Métodos com três sementes entram, em cada instância, com a mediana das três.
+Entre instâncias, resumimos pela mediana por instância. As comparações usam a
+diferença pareada por instância, com teste de Wilcoxon \cite{wilcoxon1945} e
+correção de Holm \cite{holm1979}. Todos os planos das heurísticas são viáveis
+por construção.
+
+\textbf{Que GRASP aparece onde.} As linhas ``GRASP'' do regime~A e ``GRASP
+original'' do regime~B usam os parâmetros escolhidos à mão e rodaram em
+22/11/2026. A linha ``GRASP calibrado'' rodou em 29 e 30/11/2026, na campanha do
+artigo do mestrado, que inclui estas 16 instâncias com a mesma frota, o mesmo
+cenário e as mesmas sementes (0, 1 e 2). Essa campanha mediu a velocidade da
+máquina antes de cada instância. Mesmo assim, as datas diferem, e a comparação
+entre as duas versões do GRASP mistura dois estados da máquina.
+
+\subsection{Regime A: contra o ótimo provado}
+Com as mesmas 16 posições para todos, o exato fiel dá o ótimo de cada
+instância, e a qualidade de uma heurística é a distância a ele
+(Tabela~\ref{tab:a}, Figura~\ref{fig:qt}a). Com 3~s, o GRASP atinge o ótimo nas
+8 instâncias. A construtiva atinge em 6, em \nAConstrT~s, e no pior caso fica a
+\nAConstrGap\% do ótimo. A busca local não acrescenta nada aqui, nem com 200
+sorteios. Com só 16 posições, a construtiva provavelmente já ocupa as que
+rendem. O exato prova o ótimo em menos de 4~s em todas.
+
+\begin{table}[t]
+\centering\small
+\caption{Regime A: 8 instâncias, 16 posições. Tempo: mediana por instância
+(orçamento, no GRASP). Distância: $(Z_1-Z_1^*)/Z_1^*$, com $Z_1^*$ o ótimo do
+modelo fiel.}
+\label{tab:a}
+\begin{tabular}{lrcr}
+\toprule
+método & tempo [s] & instâncias no ótimo & maior distância [\%] \\
+\midrule
+exato fiel (SCIP) & \nFielTempoMed & 8/8 & 0 \\
+construtiva & \nAConstrT & \nAConstrHit/8 & \nAConstrGap \\
+construtiva + busca local, $k=12$ & \nABLdozeT & \nABLdozeHit/8 & \nABLdozeGap \\
+construtiva + busca local, $k=200$ & \nABLdzT & \nABLdzHit/8 & \nABLdzGap \\
+GRASP original, 1 s & 1 & \nAGRumHit/8 & \nAGRumGap \\
+GRASP original, 3 s & 3 & \nAGRtresHit/8 & \nAGRtresGap \\
+GRASP original, 10 s & 10 & \nAGRdezHit/8 & \nAGRdezGap \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/qualidade_tempo.png}
+\caption{Qualidade $\times$ tempo. (a) Regime A: instâncias no ótimo provado;
+a escada preta conta as instâncias em que o exato já provou o ótimo até o
+instante $t$, com o tempo de montar o modelo incluído. (b) Regime B: fogo
+evitado, mediana por instância; a linha liga o GRASP original com 5 e 20~s.}
+\label{fig:qt}
+\end{figure}
+
+\subsection{Regime B: a contribuição de cada etapa}
+Com todas as candidatas não há ótimo conhecido, e comparamos as heurísticas
+entre si (Tabela~\ref{tab:b}, Figura~\ref{fig:qt}b). Cada etapa sobe a mediana:
+de \nBConstrEv\% na construtiva para \nBBLdzEv\% com a busca local de 200
+sorteios e \nBGRcalEv\% com o GRASP calibrado. A busca local com 12 sorteios
+devolve o plano da construtiva em todas as instâncias, na mediana das
+sementes. Os 12 sorteios não bastavam para achar a melhora que existia.
+
+Nenhuma das três comparações principais se distingue depois da correção de
+Holm. A busca local de 200 sorteios melhora a construtiva em \nPBLMelhor{}
+instâncias e nunca a piora ($p = \nPBLP$). O GRASP calibrado fica melhor que a
+busca local em \nPGRMelhor{} e pior em \nPGRPior{} ($p = \nPGRP$). Contra o GRASP
+original de 20~s, a versão calibrada melhora \nPCalMelhor{} instâncias e não
+piora nenhuma ($p = \nPCalP$). Com 16 instâncias, isso quer dizer que não
+detectamos diferença, e não que os métodos sejam equivalentes. A busca local
+entrega em cerca de 6~s o que o GRASP entrega em 20~s, sem diferença detectada.
+
+\begin{table}[t]
+\centering\small
+\caption{Regime B: 16 instâncias, todas as candidatas. Fogo evitado: mediana
+por instância (intervalo interquartil). Última coluna: instâncias em que o
+método tem o menor $Z_1$, sozinho ou empatado, entre construtiva, busca local
+com $k=200$ e GRASP calibrado.}
+\label{tab:b}
+\begin{tabular}{lrrc}
+\toprule
+método & fogo evitado [\%] & tempo [s] & melhor \\
+\midrule
+construtiva & \nBConstrEv{} (\nBConstrQa--\nBConstrQb) & \nBConstrT & \nBConstrMelhor/16 \\
++ busca local, $k=12$ & \nBBLdozeEv{} (\nBBLdozeQa--\nBBLdozeQb) & \nBBLdozeT & \\
++ busca local, $k=200$ & \nBBLdzEv{} (\nBBLdzQa--\nBBLdzQb) & \nBBLdzT & \nBBLdzMelhor/16 \\
+GRASP original, 5 s & \nBGRcincoEv{} (\nBGRcincoQa--\nBGRcincoQb) & \nBGRcincoT & \\
+GRASP original, 20 s & \nBGRvinteEv{} (\nBGRvinteQa--\nBGRvinteQb) & \nBGRvinteT & \\
+GRASP calibrado, 20 s & \nBGRcalEv{} (\nBGRcalQa--\nBGRcalQb) & \nBGRcalT & \nBGRcalMelhor/16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{O que o recorte custa}
+Nas 8 instâncias comuns, o ótimo sobre 16 posições evita \nRecOt\% do fogo, e o
+melhor plano conhecido com todas as candidatas evita \nRecTodas\%, em mediana
+por instância. A diferença pareada é de \nRecDif{} pontos na mediana e aparece
+nas \nRecPos{} instâncias, como se espera quando um conjunto de posições contém
+o outro. Ela mede o recorte de que o exato precisa, e não a heurística contra o
+exato.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Incerteza}\label{sec:incerteza}
+
+\subsection{Desenho}
+Até aqui, todo plano foi feito para um único cenário. No momento da decisão,
+porém, a central não conhece o vento das próximas seis horas nem quanto as
+guarnições vão demorar a sair. Sorteamos, com semente fixa, cenários com três
+fontes de incerteza: vento entre 8 e 16~m/s, direção de origem entre 60° e 120°
+(o nominal é 90°, de leste) e atraso de saída entre 0 e 30~min, igual para todas
+as guarnições. São 6 cenários de \emph{treino} e 14 de \emph{teste}: 12
+sorteados e dois cantos desfavoráveis, com 16~m/s e 30~min de atraso, soprando
+de 60° e de 120°.
+
+Cada método, construtiva com busca local ($k=200$) e GRASP calibrado (20~s),
+gera um plano no cenário nominal e um em cada cenário de treino. Escolhemos o
+plano por três regras, olhando só o treino: o \emph{nominal}; o de maior
+\emph{média} de fogo evitado nos 6 cenários de treino, uma aproximação por média
+amostral \cite{kleywegt2002}; e o de menor \emph{arrependimento máximo} no
+treino. O arrependimento num cenário é a distância ao melhor plano conhecido
+naquele cenário. O plano escolhido é avaliado só nos 14 cenários de teste, de
+dois modos. \emph{Como foi feito}, ele pode ser inviável: a guarnição passaria
+por caminho inseguro ou chegaria tarde. \emph{Reparado}, o decodificador retira
+os ataques que deixaram de ser possíveis, como a guarnição faria em campo. Em
+cada cenário de teste, a busca local roda também com informação perfeita, como
+referência.
+
+\subsection{Resultados}
+\textbf{Um fator por vez.} Para separar as três fontes, avaliamos os planos
+nominais variando um fator de cada vez a partir do nominal
+(Figura~\ref{fig:sens}). O plano feito para o cenário previsto é frágil. Com
+14~m/s em vez de 12, ele deixa de ser executável como foi feito em
+\nOVentoCatorzeBLInv{} das 16 instâncias. Com a direção desviada em 5° para
+cada lado, isso acontece em \nODirOitentaecincoBLInv{} e
+\nODirNoventaecincoBLInv{} delas, e com 10~min de atraso, em
+\nOAtrasoDezBLInv{} (plano da busca local). Reparado, o plano perde boa parte
+do efeito. Com 14~m/s, evita \nOVentoCatorzeBLEv\% do fogo, contra
+\nOVentoCatorzeWSEv\% da busca local refeita com o cenário conhecido e
+\nONomBLEv\% no nominal (medianas por instância).
+
+Os três fatores agem pelo mesmo canal, o instante em que o fogo chega às
+células cobertas. O ataque direto tem de chegar antes do fogo e esperar por
+ele. Com vento mais forte ou guarnição atrasada, ela chega tarde. Com vento
+mais fraco, o plano continua viável, mas os ataques ficam onde rendiam para o
+fogo mais rápido: com 10~m/s, ele evita \nOVentoDezBLEv\%, contra
+\nOVentoDezWSEv\% do plano refeito. Com atraso, o plano do GRASP calibrado
+perde menos que o da busca local (\nOAtrasoTrintaGREv\% contra
+\nOAtrasoTrintaBLEv\% com 30~min), numa única configuração e sem teste.
+
+Com a direção a 15° ou mais do nominal, ou com 16~m/s, nem o plano refeito
+evita fogo na mediana. A causa está no recorte, não no incêndio. Com vento de
+leste, o fogo livre chega à borda do recorte em \nBordaLesteMed~min na mediana
+e, em \nBordaLesteUmaHora{} das 16 instâncias, na primeira hora. Das
+\nBordaLesteQueimamMed{} células que queimam, \nBordaLesteNaBordaMed{} ficam na
+borda. Com vento de 60°, só \nBordaSessentaQueimamMed{} células queimam, todas
+até \nBordaSessentaUltimaMed~min na mediana, antes que alguma guarnição chegue.
+O que o modelo conta como queimado é o fogo dentro de uma janela de
+\nCelulasRecorte{} células.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figs/sensibilidade.png}
+\caption{Sensibilidade do plano nominal, um fator por vez (16 instâncias).
+Acima: fogo evitado pelo plano reparado e pelo plano refeito com o cenário
+conhecido (busca local com informação perfeita), em mediana por instância.
+Abaixo: instâncias em que o plano nominal, como foi feito, é inviável. A linha
+pontilhada marca o nominal.}
+\label{fig:sens}
+\end{figure}
+
+\textbf{Escolhendo o plano pelo treino.} Na avaliação conjunta
+(Tabela~\ref{tab:inc}), o plano escolhido é inviável como foi feito em todos os
+cenários de teste, na instância mediana, qualquer que seja a regra. Em média
+sobre os 14 cenários de teste, ele evita de \nIBLNomEv\% a \nIGRMmxEv\% do
+fogo, contra \nIWs\% do plano refeito. O pior caso é zero para todas as regras.
+De \nIDecMin{} a \nIDecMax{} cenários de teste por instância (\nINDec{} na
+mediana) têm alguma decisão a tomar. Restrito a eles, o plano refeito evita
+\nIWsDec\%, e os planos escolhidos recuperam de \nIBLNomCaptura\% a
+\nIGRMmxCaptura\% desse ganho. Nenhuma regra difere do plano nominal, e o GRASP
+não difere da busca local: o menor $p$ ajustado por Holm na família é
+\nIPholmMin, e o menor $p$ sem correção, \nIPMin. Escolher entre planos
+amostrados não compensa a fragilidade do plano.
+
+\begin{table}[t]
+\centering\small
+\caption{Planos escolhidos pelos cenários de treino e avaliados nos 14 de
+teste (16 instâncias, mediana por instância). ``Troca'': instâncias em que a
+regra não escolhe o plano nominal. ``Com decisão'': só os cenários de teste em
+que o plano refeito evita algum fogo; ``captura'': fogo evitado pelo plano
+escolhido sobre o evitado pelo plano refeito, nesses cenários.}
+\label{tab:inc}
+\begin{tabular}{llcrrrr}
+\toprule
+& & & \multicolumn{2}{c}{todos os testes} & \multicolumn{2}{c}{com decisão} \\
+método & regra & troca & evitado [\%] & inviável [\%] & evitado [\%] & captura [\%] \\
+\midrule
+busca local & nominal & -- & \nIBLNomEv & \nIBLNomInv & \nIBLNomEvDec & \nIBLNomCaptura \\
+            & média & \nIBLMedTroca/16 & \nIBLMedEv & \nIBLMedInv & \nIBLMedEvDec & \nIBLMedCaptura \\
+            & pior caso & \nIBLMmxTroca/16 & \nIBLMmxEv & \nIBLMmxInv & \nIBLMmxEvDec & \nIBLMmxCaptura \\
+GRASP cal.  & nominal & -- & \nIGRNomEv & \nIGRNomInv & \nIGRNomEvDec & \nIGRNomCaptura \\
+            & média & \nIGRMedTroca/16 & \nIGRMedEv & \nIGRMedInv & \nIGRMedEvDec & \nIGRMedCaptura \\
+            & pior caso & \nIGRMmxTroca/16 & \nIGRMmxEv & \nIGRMmxInv & \nIGRMmxEvDec & \nIGRMmxCaptura \\
+\midrule
+\multicolumn{3}{l}{plano refeito no cenário (referência)} & \nIWs & 0 & \nIWsDec & 100 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Como a metodologia se adapta à incerteza}
+O que medimos aponta primeiro para o \textbf{replanejamento}. O plano refeito
+com o cenário conhecido supera qualquer escolha feita antes, e as heurísticas
+cabem nisso: a busca local leva cerca de 6~s e o GRASP, 20~s. Na operação, a
+central refaria o plano sempre que o vento observado ou o atraso de uma
+guarnição se afastasse do previsto, mantendo os ataques já em curso. Para isso,
+o avaliador teria de fixar o trecho já executado das rotas e partir do instante
+atual, o que ele ainda não faz.
+
+Escolher entre planos amostrados, como fizemos, é a forma mais simples de levar
+a incerteza à decisão antes de conhecê-la. Ela não muda nenhum método, só
+multiplica o número de execuções, e aqui não rendeu. Três extensões aproveitam
+o que já existe.
+
+\textbf{Nas heurísticas}, basta trocar a função de avaliação. Em vez de $Z_1$ num
+cenário, o GRASP pode minimizar a média ou o pior caso de $Z_1$ sobre $K$
+cenários, decodificando o plano em cada um. Os operadores não mudam, porque não
+conhecem restrição alguma. O custo de uma avaliação cresce $K$ vezes, e o
+orçamento de relógio teria de crescer junto.
+
+\textbf{No exato}, a forma natural é um modelo de dois estágios
+\cite{kleywegt2002}, como já se fez no ataque inicial \cite{ntaimo2012}. No
+primeiro estágio ficam as decisões tomadas antes de conhecer o cenário: quem
+sai e para onde ($x$ e $o$). No segundo ficam a chegada do fogo e os horários,
+um conjunto de $t$, $y$, $s$, $a$ e $e$ por cenário. O reparo do decodificador é
+exatamente o recurso: retirar o ataque que deixou de ser possível. No modelo,
+isso pede uma variável de ataque por cenário, limitada pela do primeiro estágio.
+Com 16 posições, as cerca de 720 variáveis de ordem ficam no primeiro estágio, e
+cada cenário acrescenta algumas centenas de variáveis. Não medimos até quantos
+cenários esse modelo ainda fecha.
+
+\textbf{A segurança} merece tratamento à parte. Um plano reparado ainda
+manda a guarnição ao primeiro ataque antes de se saber o vento. Exigir
+segurança em todos os cenários é uma restrição robusta, no espírito do que
+Mendes e Alvelos fizeram para o posicionamento \cite{mendes2025robust}. Exigir
+segurança com probabilidade alta é uma restrição probabilística. As duas
+trocam fogo evitado por segurança, e a escolha entre elas é do comando, não do
+modelo.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusões e limitações}\label{sec:conc}
+O modelo exato de \EA{}, aplicado a instâncias reais de Minas Gerais, prova
+otimalidade até 16 posições de ataque, contra \nCandMin{} a \nCandMax{}
+candidatas numa instância real. Corrigidas as cinco diferenças entre o modelo e
+o avaliador, o plano ótimo do \textit{solver} passou a ser aceito nas 8
+instâncias, e o exato passou a certificar o ótimo sobre o recorte. Nesse
+recorte, o GRASP com 3~s atinge o ótimo nas 8 instâncias, e a construtiva fica,
+no pior caso, a \nAConstrGap\% dele. Com todas as candidatas, cada etapa
+(construtiva, busca local, GRASP calibrado) sobe a mediana do fogo evitado, sem
+diferença detectada em 16 instâncias, e o recorte de que o exato precisa custa
+\nRecDif{} pontos de fogo evitado. Sob incerteza, o plano feito para o cenário
+previsto é frágil: pequenas variações no vento, na direção ou no atraso o
+tornam inexecutável como foi feito, e refazê-lo rende mais do que escolhê-lo
+entre cenários amostrados.
+
+As limitações que pesam nos números:
+\begin{itemize}
+\item \textbf{O recorte trunca o incêndio.} O fogo atravessa a janela de
+  $\pm0{,}15^\circ$ em cerca de uma hora, e o fogo evitado é medido só dentro
+  dela. Por isso \nInstQuarentaTres{} das 16 instâncias queimam exatamente
+  \nBordaLesteQueimamMed{} células sem despacho, e o efeito da direção do vento
+  é em boa parte um efeito da borda. Uma janela maior mudaria todas as
+  instâncias.
+\item O vento é sintético e uniforme, num único regime severo, e a faixa dos
+  cenários de incerteza é escolha do desenho, não uma estimativa do vento real.
+\item As amostras são pequenas: 8 instâncias no regime~A, 16 no regime~B e na
+  incerteza. Não detectar diferença não prova equivalência.
+\item O exato minimiza só $Z_1$, a rota é o caminho mínimo e duas guarnições
+  podem atacar a mesma posição. A validação mostra que modelo e avaliador
+  concordam nos planos testados; não é uma prova geral.
+\item As heurísticas param por relógio, numa máquina, e a linha do GRASP
+  calibrado rodou em outra data.
+\item O plano refeito com informação perfeita é uma busca local, não o ótimo
+  do cenário, e o recorte ``com decisão'' da Tabela~\ref{tab:inc} foi definido
+  depois de ver os dados, para separar os cenários em que nada é possível.
+\end{itemize}
+
+\section*{Declaração de uso de inteligência artificial}
+% CONFIRMAR COM O AUTOR: ferramentas, etapas e finalidade.
+Este trabalho usou o Claude Code (Anthropic), com modelos de linguagem da
+família Claude, nas seguintes etapas: escrita e revisão de código (avaliador,
+modelo exato, heurísticas e scripts de experimento); execução e acompanhamento
+das campanhas; análise estatística e figuras; busca e triagem de literatura; e
+redação e revisão dos relatórios das fases e deste texto. As decisões de
+modelagem, o desenho dos experimentos e a interpretação dos resultados foram
+discutidos e aprovados pelo autor. O autor é responsável por todo o conteúdo
+deste relatório, inclusive pelas partes feitas com apoio de inteligência
+artificial.
+
+\IfFileExists{sbc.bst}{\bibliographystyle{sbc}}{\bibliographystyle{plain}}
+\bibliography{referencias}
+
+\end{document}

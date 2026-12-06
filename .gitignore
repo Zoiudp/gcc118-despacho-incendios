@@ -1,0 +1,34 @@
+# Ambientes e caches
+.venv/
+venv/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Bases de MG instaladas por `python -m wildfire.geoprep.baixa_bases_mg`
+# (vêm do anexo da Release, não do git)
+data/bc250/
+data/vege_area/
+data/pop_ibge/
+data/altimetria/
+data/territorios/
+data/BASES_MG_MANIFESTO.json
+data/bases_mg_v1.zip
+data/*.parcial
+
+# Gerados ao rodar
+data/cache/
+data/wind_cache/
+data/rl_data/*.parcial.csv
+data/rl_data/*.pkl
+data/rl_data/smac/instancias.pkl
+data/rl_data/smac/smac_saida/
+
+# Figuras geradas ao rodar. Ficam versionadas só as que as entregas das
+# Fases 2 e 3 citam.
+figures/*
+!figures/artigo/
+figures/artigo/*
+!figures/artigo/mip_escada.png
+!figures/artigo/fase3_qualidade_tempo_gcc118.png
+!figures/artigo/fase3_ilustra_*.png

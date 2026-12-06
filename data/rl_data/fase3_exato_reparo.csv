@@ -1,0 +1,9 @@
+status,dual_bound,Z1_bruto,viavel_bruto,violacao,Z1_reparado,removidos,tempo_s,foco
+optimal,36.0,36.0,1,,36.0,0,2.637,45587
+optimal,330.0,330.0,1,,330.0,0,2.242,57295
+optimal,41.0,41.0,1,,41.0,0,0.416,50932
+optimal,40.0,40.0,1,,41.0,0,0.583,5147
+optimal,37.0,37.0,0,seguranca do trajeto,38.0,1,1.327,46412
+optimal,25.0,25.0,1,,25.0,0,13.938,53462
+optimal,37.0,37.0,0,janela de ataque,38.0,1,0.809,7290
+optimal,573.0,573.0,1,,573.0,0,3.082,55553
